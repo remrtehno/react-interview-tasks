@@ -1,0 +1,2 @@
+cmdkey /list | findstr github
+cmdkey /delete:"LegacyGeneric:target=git:https://github.com"
