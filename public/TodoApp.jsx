@@ -1,150 +1,167 @@
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 const TodoApp = () => {
-    const [state, setState] = useState([])
-    const [input, setInput] = useState("")
-    const [error, setError] = useState(null)
-    const [loading, setIsLoading] = useState()
+  const [tasks, setTasks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
 
-    const fetchTasks = async () => {
-        try {
-            setIsLoading(true)
-            const response = await fetch("/todo/tasks")
-            setState(await response.json())
-        } catch(e) {
-            console.error("Error while fetching tasks", e)
-            setError("Error while fetching tasks")
-            setTimeout(() => setError(null), 5000)
-        } finally {
-            setIsLoading(false)
-        }
-    }    
+  const refSignal = useRef(null);
 
-    const updateTask = async (task) => {
-        try {
-            setIsLoading(true)
-            const response = await fetch(`/todo/tasks/${task.id}/edit`, {
-                method: "POST",
-                body: JSON.stringify(task)
-            })
+  const fetchTasks = async () => {
+    setError("");
+    setLoading(true);
 
-            const body = await response.json()
+    try {
+      if (refSignal.current != null) {
+        refSignal.current.abort();
+      }
 
-            setState((oldState) => {
-                return oldState.map(({id, ...rest}) => {
-                    if (id === task.id) {
-                        return task 
-                    }
-                    
-                    return {
-                        id,
-                        ...rest
-                    }
-                }) 
-            })
-        } catch(e) {
-            console.error("Error while updating tasks", e)
-            setError("Error while updating tasks")
-            setTimeout(() => setError(null), 5000)
-        } finally {
-            setIsLoading(false)
-        }
+      refSignal.current = new AbortController();
+
+      const res = await fetch("/todo/tasks", {
+        signal: refSignal.current.signal,
+      });
+
+      setTasks(await res.json());
+    } catch (e) {
+      setError("Something happend while getting tasks");
+      console.error("Erro while fetching tasks", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchTasks();
+  }, []);
+
+  const addTask = async () => {
+    try {
+      if (refSignal.current != null) {
+        refSignal.current.abort();
+      }
+
+      refSignal.current = new AbortController();
+
+      const res = await fetch("/todo/tasks/create", {
+        method: "post",
+        signal: refSignal.current.signal,
+        body: JSON.stringify({ text: query, completed: false }),
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+
+      fetchTasks();
+    } catch (e) {
+      setError("Error while adding a task");
+      console.error("Error while adding a task", e);
+    } finally {
+      setLoading(false);
+      setQuery("");
+    }
+  };
+
+  const toggleTask = async (id) => {
+    try {
+      if (refSignal.current != null) {
+        refSignal.current.abort();
+      }
+
+      refSignal.current = new AbortController();
+
+      const editedTask = tasks.find((task) => task.id === id);
+      editedTask.completed = !editedTask.completed;
+
+      const res = await fetch(`/todo/tasks/${id}/edit`, {
+        method: "post",
+        signal: refSignal.current.signal,
+        body: JSON.stringify(editedTask),
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+
+      fetchTasks();
+    } catch (e) {
+      setError("Error while editing a task");
+      console.error("Error while editing a task", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleInput = (event) => {
+    if (!event.target.value.trim()) {
+      return;
     }
 
-    const createTask = async (task) => {
-        try {
-            setIsLoading(true)
-            const response = await fetch(`/todo/tasks/create`, {
-                method: "POST",
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(task)
-            })
+    // replaceAll - Sanity
+    setQuery(event.target.value);
+  };
 
-            const createdTask = await response.json()
+  return (
+    <main>
+      <form onSubmit={(e) => e.preventDefault()}>
+        <input
+          type="text"
+          value={query}
+          aria-label="Type new task"
+          onChange={handleInput}
+        />
+        <button
+          disabled={!query}
+          type="button"
+          aria-label="Add new task"
+          onClick={addTask}
+        >
+          Add
+        </button>
+      </form>
 
-            setState((oldState) => {
-                return [
-                    ...oldState,
-                    createdTask
-                ]
-            })
-        } catch(e) {
-            console.error("Error while adding task", e)
-            setError("Error while adding task")
-            setTimeout(() => setError(null), 5000)
-        } finally {
-            setIsLoading(false)
-        }
-    }
+      {tasks.length > 0 ? (
+        <div aria-label="List of your tasks">
+          <ul role="listbox">
+            {tasks.map(({ id, text, completed }) => (
+              <li
+                role="option"
+                key={id}
+                aria-label={text}
+                style={{ textDecoration: completed ? "line-through" : null }}
+              >
+                <input
+                  id={text}
+                  type="checkbox"
+                  checked={completed}
+                  aria-label="Complete your task"
+                  onChange={() => toggleTask(id)}
+                />
+                <label htmlFor={text} aria-label={text}>
+                  {text}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        !loading && (
+          <div role="status" aria-live="polite">
+            No items yet
+          </div>
+        )
+      )}
 
-    useEffect(() => {
-        fetchTasks()
-    }, [])
+      {loading && (
+        <div role="status" aria-live="polite">
+          Loading...
+        </div>
+      )}
 
-    const handleSubmitAdd = (event) => {
-        event.preventDefault()
-        createTask({text: input, completed: false})
-    }
-
-    const handleToggleTask = (event, task) => {
-        event.preventDefault()
-        
-        updateTask({
-            ...task,
-            completed: !task.completed
-        })
-    }
-
-    const isDisabled = !input.trim()
-
-    return (
-        <main>
-            <header>
-                <div className="container">
-                    <h1>Todo List</h1>
-                </div> 
-            </header>
-            <section arial-label="Add new task">
-                <div className="container">
-                    <form action="#" handleSubmitAdd={handleSubmitAdd}>
-                        <label htmlFor="task-input">Enter the title:</label>
-                        <input type="text" id="task-input" name="task-name" onChange={e => setInput(e.target.value.trim())} value={input}/>
-                        <button aria-label="Add new Task" type="submit" onClick={handleSubmitAdd} disabled={isDisabled}>Add</button>
-                    </form>
-                </div>
-            </section>
-            <section aria-label="List of tasks">
-                <div className="container">
-                    {
-                        state.length > 0 && <>
-                            <ol className="list-tasks">
-                                {state.map((task) => {
-                                        const {id, text, completed} = task
-
-                                        return <li key={id} aria-label={text}>
-                                            <input id={"task" + id} type="checkbox" checked={completed} onChange={(event) => handleToggleTask(event, task)}/>
-                                            <label className="label-task" htmlFor={"task" + id}>{text}</label>
-                                        </li>
-                                    })
-                                }
-                            </ol>
-                        </>
-                    }
-                </div>
-
-                {error && <div role="alet" aria-live="polite">
-                    {error}
-                </div>}
-                {loading && <div role="alet">
-                    Loading
-                </div>}
-            </section>
-        </main>
-    );
+      {error && <div role="alert">{error}</div>}
+    </main>
+  );
 };
 
-const root = ReactDOM.createRoot(document.getElementById('root'));
+const root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(<TodoApp />);
-
